@@ -221,7 +221,7 @@ function encodeOptimalBlock(
     let chain = 0;
     const maxMatch = Math.min(258, end - pos);
 
-    while (cur >= 0 && pos - cur <= 32768 && chain < 48) {
+    while (cur >= 0 && pos - cur <= 32768 && chain < 16) {
       if (data[cur + bestLen]! === data[pos + bestLen]! && data[cur]! === data[pos]! && data[cur + 1]! === data[pos + 1]!) {
         let len = 2;
         while (len < maxMatch && data[cur + len]! === data[pos + len]!) len++;
@@ -461,10 +461,11 @@ export function optimalZlibCompress(rawFiltered: Uint8Array, iterations = 2): Ui
   });
   const zlibBest = zlibFiltered.length < zlibDefault.length ? zlibFiltered : zlibDefault;
 
-  // Run multi-block optimal-parsing Deflate up to 1.2 MB (covers Type 0/3/4 and smaller Type 2/6)
-  if (rawFiltered.length > 1_200_000) {
+  // Run multi-block optimal-parsing Deflate up to 950 KB with safe speed margin under 60s
+  if (rawFiltered.length > 950_000) {
     return zlibBest;
   }
+  const iters = rawFiltered.length > 400_000 ? 1 : iterations;
 
   try {
     const bw = new BitWriter();
@@ -472,7 +473,7 @@ export function optimalZlibCompress(rawFiltered: Uint8Array, iterations = 2): Ui
     for (let start = 0; start < rawFiltered.length; start += blockSize) {
       const end = Math.min(rawFiltered.length, start + blockSize);
       const isFinal = end === rawFiltered.length;
-      encodeOptimalBlock(rawFiltered, start, end, isFinal, iterations, bw);
+      encodeOptimalBlock(rawFiltered, start, end, isFinal, iters, bw);
     }
     const blockBody = bw.finish();
     const out = new Uint8Array(2 + blockBody.length + 4);
