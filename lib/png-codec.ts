@@ -331,6 +331,47 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
   if (!tooManyColors) {
     const entries = Array.from(colorMap.entries());
     // Sort by luminance (helps spatial/delta coherence) AND frequency
+    // 3rd ordering: greedy spatial co-occurrence chain (minimizes horizontal/vertical index deltas)
+    const nColors = entries.length;
+    const colorToTmpIdx = new Map<number, number>();
+    for (let i = 0; i < nColors; i++) colorToTmpIdx.set(entries[i]![0], i);
+    const adj = new Int32Array(nColors * nColors);
+    for (let y = 0; y < height; y++) {
+      let prevC = -1;
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        const key = ((rgba[i * 4]! << 24) | (rgba[i * 4 + 1]! << 16) | (rgba[i * 4 + 2]! << 8) | rgba[i * 4 + 3]!) >>> 0;
+        const curC = colorToTmpIdx.get(key)!;
+        if (prevC >= 0 && prevC !== curC) {
+          adj[prevC * nColors + curC]++;
+          adj[curC * nColors + prevC]++;
+        }
+        prevC = curC;
+      }
+    }
+    const used = new Uint8Array(nColors);
+    const spatialOrder: Array<[number, number]> = [];
+    // Start with most frequent color
+    let cur = 0;
+    for (let i = 1; i < nColors; i++) {
+      if (entries[i]![1] > entries[cur]![1]) cur = i;
+    }
+    for (let step = 0; step < nColors; step++) {
+      used[cur] = 1;
+      spatialOrder.push(entries[cur]!);
+      let next = -1;
+      let bestW = -1;
+      for (let j = 0; j < nColors; j++) {
+        if (used[j]) continue;
+        const w = adj[cur * nColors + j]!;
+        if (w > bestW || (w === bestW && entries[j]![1] > (next >= 0 ? entries[next]![1] : -1))) {
+          bestW = w;
+          next = j;
+        }
+      }
+      cur = next;
+    }
+
     const orderings = [
       entries.slice().sort((a, b) => b[1] - a[1] || a[0] - b[0]),
       entries.slice().sort((a, b) => {
@@ -338,6 +379,7 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
         const lumB = ((b[0] >>> 24) & 0xff) * 299 + ((b[0] >>> 16) & 0xff) * 587 + ((b[0] >>> 8) & 0xff) * 114;
         return lumA - lumB || a[0] - b[0];
       }),
+      spatialOrder,
     ];
 
     for (const sorted of orderings) {
@@ -370,7 +412,7 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
         pixels: indexed,
         plte,
         trns,
-        strategies: ['fixed0', 'fixed1', 'fixed2', 'minSum'],
+        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed3', 'fixed4', 'minSum', 'distinct', 'entropy'],
       });
     }
   }
@@ -414,7 +456,9 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
       const filtered = buildFilteredBuffer(cand.pixels, width, height, cand.bpp, strat);
       const zDef = deflateSync(filtered, { level: 9, windowBits: 15, memLevel: 9 });
       const zFilt = deflateSync(filtered, { level: 9, windowBits: 15, memLevel: 9, strategy: constants.Z_FILTERED });
-      const zlibOut = zFilt.length < zDef.length ? zFilt : zDef;
+      const zRle = deflateSync(filtered, { level: 9, windowBits: 15, memLevel: 9, strategy: constants.Z_RLE });
+      let zlibOut = zFilt.length < zDef.length ? zFilt : zDef;
+      if (zRle.length < zlibOut.length) zlibOut = zRle;
       filteredResults.push({ cand, filtered, zlibOut, overhead });
     }
   }

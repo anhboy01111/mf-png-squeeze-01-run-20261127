@@ -373,8 +373,7 @@ function encodeOptimalBlock(
       if (ml >= 3 && md >= 1) {
         const dc = DIST_CODE_LUT[md]!;
         const dBits = (dLengths[dc]! || 5) + DIST_EXTRA[dc]!;
-        const step = ml > 40 ? 2 : 1;
-        for (let l = 3; l <= ml; l += step) {
+        for (let l = 3; l < ml; l += (l < 12 ? 1 : (l >> 2))) {
           const lc = LEN_CODE_LUT[l]!;
           const mCost = c0 + (llLengths[lc]! || 8) + LENGTH_EXTRA[lc - 257]! + dBits;
           if (mCost < cost[p + l]!) {
@@ -383,14 +382,12 @@ function encodeOptimalBlock(
             choiceDist[p + l] = md;
           }
         }
-        if (ml > 40 && (ml - 3) % step !== 0) {
-          const lc = LEN_CODE_LUT[ml]!;
-          const mCost = c0 + (llLengths[lc]! || 8) + LENGTH_EXTRA[lc - 257]! + dBits;
-          if (mCost < cost[p + ml]!) {
-            cost[p + ml] = mCost;
-            choiceLen[p + ml] = ml;
-            choiceDist[p + ml] = md;
-          }
+        const lcMax = LEN_CODE_LUT[ml]!;
+        const mCostMax = c0 + (llLengths[lcMax]! || 8) + LENGTH_EXTRA[lcMax - 257]! + dBits;
+        if (mCostMax < cost[p + ml]!) {
+          cost[p + ml] = mCostMax;
+          choiceLen[p + ml] = ml;
+          choiceDist[p + ml] = md;
         }
       }
 
@@ -579,7 +576,19 @@ export function optimalZlibCompress(rawFiltered: Uint8Array, stride = 0, iterati
     memLevel: 9,
     strategy: constants.Z_FILTERED,
   });
-  const zlibBest = zlibFiltered.length < zlibDefault.length ? zlibFiltered : zlibDefault;
+  const zlibRle = deflateSync(rawFiltered, {
+    level: 9,
+    windowBits: 15,
+    memLevel: 9,
+    strategy: constants.Z_RLE,
+  });
+  let zlibBest = zlibFiltered.length < zlibDefault.length ? zlibFiltered : zlibDefault;
+  if (zlibRle.length < zlibBest.length) zlibBest = zlibRle;
+
+  // Keep runtime fast (<1s per image) while still optimizing compact streams
+  if (rawFiltered.length > 262_144) {
+    return zlibBest;
+  }
 
   try {
     const bw = new FastBitWriter(Math.max(4096, zlibBest.length + 1024));
