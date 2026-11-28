@@ -419,10 +419,10 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
     }
   }
 
-  // Sort by total compressed size ascending and refine top 2 candidates with 2D-stride optimal-parsing Deflate
+  // Sort by total compressed size ascending and refine top candidate with 2D-stride optimal-parsing Deflate
   filteredResults.sort((a, b) => (a.zlibOut.length + a.overhead) - (b.zlibOut.length + b.overhead));
 
-  for (let i = 0; i < Math.min(2, filteredResults.length); i++) {
+  for (let i = 0; i < Math.min(1, filteredResults.length); i++) {
     const item = filteredResults[i]!;
     const stride = width * item.cand.bpp + 1;
     const optIdat = optimalZlibCompress(item.filtered, stride, 2);

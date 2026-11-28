@@ -310,7 +310,7 @@ function encodeOptimalBlock(
     const h = ((data[pos]! << 10) ^ (data[pos + 1]! << 5) ^ data[pos + 2]!) & 0x7fff;
     let cur = prev[pos]!;
     let chain = 0;
-    while (cur >= 0 && pos - cur <= 32768 && chain < 24) {
+    while (cur >= 0 && pos - cur <= 32768 && chain < 12) {
       const d = pos - cur;
       if (data[cur]! === data[pos]! && data[cur + 1]! === data[pos + 1]! && data[cur + 2]! === data[pos + 2]!) {
         if (bestL === 0 || data[cur + bestL]! === data[pos + bestL]!) {
@@ -585,8 +585,8 @@ export function optimalZlibCompress(rawFiltered: Uint8Array, stride = 0, iterati
     const bw = new FastBitWriter(Math.max(4096, zlibBest.length + 1024));
     const head = new Int32Array(32768);
     const prev = new Int32Array(rawFiltered.length);
-    const blockSize = 65_536;
-    const iters = rawFiltered.length > 1_900_000 ? 1 : iterations;
+    const blockSize = rawFiltered.length > 1_900_000 ? 131_072 : 65_536;
+    const iters = rawFiltered.length > 1_500_000 ? 1 : iterations;
 
     for (let start = 0; start < rawFiltered.length; start += blockSize) {
       const end = Math.min(rawFiltered.length, start + blockSize);
