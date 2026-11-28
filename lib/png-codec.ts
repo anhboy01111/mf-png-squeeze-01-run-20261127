@@ -160,12 +160,18 @@ function applyRowFilter(
   }
 }
 
+const LOG2_LUT = (() => {
+  const t = new Float64Array(4096);
+  for (let i = 1; i < 4096; i++) t[i] = i * Math.log2(i);
+  return t;
+})();
+
 function buildFilteredBuffer(
   pixels: Uint8Array,
   width: number,
   height: number,
   bpp: number,
-  strategy: 'fixed0' | 'fixed1' | 'fixed2' | 'fixed3' | 'fixed4' | 'minSum' | 'distinct',
+  strategy: 'fixed0' | 'fixed1' | 'fixed2' | 'fixed3' | 'fixed4' | 'minSum' | 'distinct' | 'entropy',
 ): Uint8Array {
   const stride = width * bpp;
   const out = new Uint8Array(height * (stride + 1));
@@ -180,6 +186,7 @@ function buildFilteredBuffer(
 
   const rowBuf = new Uint8Array(stride + 1);
   const seen = new Uint8Array(256);
+  const hist = new Uint16Array(256);
 
   for (let y = 0; y < height; y++) {
     const rowOff = y * stride;
@@ -195,6 +202,15 @@ function buildFilteredBuffer(
           const b = rowBuf[x]!;
           score += b < 128 ? b : 256 - b;
         }
+      } else if (strategy === 'entropy') {
+        hist.fill(0);
+        for (let x = 1; x <= stride; x++) hist[rowBuf[x]!]++;
+        let sumNLogN = 0;
+        for (let c = 0; c < 256; c++) {
+          const cnt = hist[c]!;
+          if (cnt > 0) sumNLogN += LOG2_LUT[cnt] ?? cnt * Math.log2(cnt);
+        }
+        score = -sumNLogN; // Minimize H(row) = log2(N) - sum(c*log2(c))/N
       } else {
         seen.fill(0);
         for (let x = 1; x <= stride; x++) {
@@ -280,7 +296,7 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
     pixels: Uint8Array;
     plte?: Uint8Array;
     trns?: Uint8Array;
-    strategies: Array<'fixed0' | 'fixed1' | 'fixed2' | 'fixed3' | 'fixed4' | 'minSum' | 'distinct'>;
+    strategies: Array<'fixed0' | 'fixed1' | 'fixed2' | 'fixed3' | 'fixed4' | 'minSum' | 'distinct' | 'entropy'>;
   }
 
   const candidates: Candidate[] = [];
@@ -294,7 +310,7 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
         colorType: 0,
         bpp: 1,
         pixels: grey,
-        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed4', 'minSum', 'distinct'],
+        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed4', 'minSum', 'distinct', 'entropy'],
       });
     } else {
       const ga = new Uint8Array(pixelCount * 2);
@@ -306,7 +322,7 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
         colorType: 4,
         bpp: 2,
         pixels: ga,
-        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed4', 'minSum'],
+        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed4', 'minSum', 'entropy'],
       });
     }
   }
@@ -372,14 +388,14 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
         colorType: 2,
         bpp: 3,
         pixels: rgb,
-        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed3', 'fixed4', 'minSum', 'distinct'],
+        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed3', 'fixed4', 'minSum', 'distinct', 'entropy'],
       });
     } else {
       candidates.push({
         colorType: 6,
         bpp: 4,
         pixels: rgba,
-        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed3', 'fixed4', 'minSum', 'distinct'],
+        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed3', 'fixed4', 'minSum', 'distinct', 'entropy'],
       });
     }
   }
@@ -403,12 +419,13 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
     }
   }
 
-  // Sort by total compressed size ascending and refine top candidate with optimal-parsing Deflate
+  // Sort by total compressed size ascending and refine top 2 candidates with 2D-stride optimal-parsing Deflate
   filteredResults.sort((a, b) => (a.zlibOut.length + a.overhead) - (b.zlibOut.length + b.overhead));
 
-  for (let i = 0; i < Math.min(1, filteredResults.length); i++) {
+  for (let i = 0; i < Math.min(2, filteredResults.length); i++) {
     const item = filteredResults[i]!;
-    const optIdat = optimalZlibCompress(item.filtered, 3);
+    const stride = width * item.cand.bpp + 1;
+    const optIdat = optimalZlibCompress(item.filtered, stride, 2);
     const idat = optIdat.length < item.zlibOut.length ? optIdat : item.zlibOut;
     const png = assemblePng(width, height, item.cand.colorType, idat, item.cand.plte, item.cand.trns);
     if (!bestPng || png.length < bestPng.length) {
