@@ -1,7 +1,7 @@
 // Deterministic Optimal-Parsing Deflate (RFC 1950 + RFC 1951 Dynamic Huffman)
 // Authored fresh for png-squeeze-01-run-20261127 by @tuanpham3080
 
-import { deflateSync, inflateSync } from 'node:zlib';
+import { constants, deflateSync, inflateSync } from 'node:zlib';
 
 const LENGTH_BASE = [
   3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31,
@@ -153,6 +153,10 @@ class BitWriter {
     }
   }
 
+  appendFrom(other: BitWriter): void {
+    // Not used; we pass shared BitWriter directly to encodeOptimalBlock
+  }
+
   finish(): Uint8Array {
     if (this.bits > 0) {
       this.buf.push(this.acc & 0xff);
@@ -189,7 +193,8 @@ function encodeOptimalBlock(
   end: number,
   isFinal: boolean,
   iterations: number,
-): Uint8Array {
+  bw: BitWriter,
+): void {
   const blockLen = end - start;
   const head = new Int32Array(32768).fill(-1);
   const prev = new Int32Array(end).fill(-1);
@@ -407,7 +412,6 @@ function encodeOptimalBlock(
   let hclen = 19;
   while (hclen > 4 && clLengths[CL_ORDER[hclen - 1]!] === 0) hclen--;
 
-  const bw = new BitWriter();
   bw.writeBits(isFinal ? 1 : 0, 1);
   bw.writeBits(2, 2); // Dynamic Huffman
   bw.writeBits(hlit - 257, 5);
@@ -441,22 +445,36 @@ function encodeOptimalBlock(
     }
   }
   bw.writeBits(llCodes[256]!, llLengths[256]!);
-  return bw.finish();
 }
 
 /**
- * Compress a filtered PNG payload using optimal-parsing Deflate,
- * falling back to zlib level 9 if zlib is smaller or verification fails.
+ * Compress a filtered PNG payload using multi-block 64 KB optimal-parsing Deflate,
+ * comparing against zlib level 9 (both Z_DEFAULT_STRATEGY and Z_FILTERED) and picking the smallest.
  */
-export function optimalZlibCompress(rawFiltered: Uint8Array, iterations = 3): Uint8Array {
-  const zlibBest = deflateSync(rawFiltered, { level: 9, windowBits: 15, memLevel: 9 });
-  if (rawFiltered.length > 196_608) {
-    // Keep runtime well inside 60s budget across 8 images
+export function optimalZlibCompress(rawFiltered: Uint8Array, iterations = 2): Uint8Array {
+  const zlibDefault = deflateSync(rawFiltered, { level: 9, windowBits: 15, memLevel: 9 });
+  const zlibFiltered = deflateSync(rawFiltered, {
+    level: 9,
+    windowBits: 15,
+    memLevel: 9,
+    strategy: constants.Z_FILTERED,
+  });
+  const zlibBest = zlibFiltered.length < zlibDefault.length ? zlibFiltered : zlibDefault;
+
+  // Run multi-block optimal-parsing Deflate up to 1.2 MB (covers Type 0/3/4 and smaller Type 2/6)
+  if (rawFiltered.length > 1_200_000) {
     return zlibBest;
   }
 
   try {
-    const blockBody = encodeOptimalBlock(rawFiltered, 0, rawFiltered.length, true, iterations);
+    const bw = new BitWriter();
+    const blockSize = 65_536;
+    for (let start = 0; start < rawFiltered.length; start += blockSize) {
+      const end = Math.min(rawFiltered.length, start + blockSize);
+      const isFinal = end === rawFiltered.length;
+      encodeOptimalBlock(rawFiltered, start, end, isFinal, iterations, bw);
+    }
+    const blockBody = bw.finish();
     const out = new Uint8Array(2 + blockBody.length + 4);
     out[0] = 0x78;
     out[1] = 0xda;
@@ -475,7 +493,7 @@ export function optimalZlibCompress(rawFiltered: Uint8Array, iterations = 3): Ui
       }
     }
   } catch {
-    // Safe fallback to zlib level 9
+    // Safe fallback to zlibBest
   }
   return zlibBest;
 }

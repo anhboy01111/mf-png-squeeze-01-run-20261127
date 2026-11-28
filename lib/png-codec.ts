@@ -1,7 +1,7 @@
 // Deterministic Lossless PNG Codec & Multi-Strategy Squeezer
 // Authored fresh for png-squeeze-01-run-20261127 by @tuanpham3080
 
-import { deflateSync, inflateSync } from 'node:zlib';
+import { constants, deflateSync, inflateSync } from 'node:zlib';
 import { optimalZlibCompress } from './optimal-deflate.ts';
 
 const PNG_SIG = Uint8Array.from([137, 80, 78, 71, 13, 10, 26, 10]);
@@ -396,15 +396,17 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
     const overhead = (cand.plte ? cand.plte.length + 12 : 0) + (cand.trns ? cand.trns.length + 12 : 0);
     for (const strat of cand.strategies) {
       const filtered = buildFilteredBuffer(cand.pixels, width, height, cand.bpp, strat);
-      const zlibOut = deflateSync(filtered, { level: 9, windowBits: 15, memLevel: 9 });
+      const zDef = deflateSync(filtered, { level: 9, windowBits: 15, memLevel: 9 });
+      const zFilt = deflateSync(filtered, { level: 9, windowBits: 15, memLevel: 9, strategy: constants.Z_FILTERED });
+      const zlibOut = zFilt.length < zDef.length ? zFilt : zDef;
       filteredResults.push({ cand, filtered, zlibOut, overhead });
     }
   }
 
-  // Sort by total compressed size ascending and refine top 2 with optimal-parsing Deflate
+  // Sort by total compressed size ascending and refine top candidate with optimal-parsing Deflate
   filteredResults.sort((a, b) => (a.zlibOut.length + a.overhead) - (b.zlibOut.length + b.overhead));
 
-  for (let i = 0; i < Math.min(2, filteredResults.length); i++) {
+  for (let i = 0; i < Math.min(1, filteredResults.length); i++) {
     const item = filteredResults[i]!;
     const optIdat = optimalZlibCompress(item.filtered, 3);
     const idat = optIdat.length < item.zlibOut.length ? optIdat : item.zlibOut;
