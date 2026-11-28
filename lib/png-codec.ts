@@ -412,7 +412,7 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
         pixels: indexed,
         plte,
         trns,
-        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed3', 'fixed4', 'minSum', 'distinct', 'entropy'],
+        strategies: ['fixed0', 'fixed1', 'fixed4', 'minSum', 'entropy'],
       });
     }
   }
@@ -430,14 +430,14 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
         colorType: 2,
         bpp: 3,
         pixels: rgb,
-        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed3', 'fixed4', 'minSum', 'distinct', 'entropy'],
+        strategies: ['fixed0', 'fixed1', 'fixed4', 'minSum', 'entropy'],
       });
     } else {
       candidates.push({
         colorType: 6,
         bpp: 4,
         pixels: rgba,
-        strategies: ['fixed0', 'fixed1', 'fixed2', 'fixed3', 'fixed4', 'minSum', 'distinct', 'entropy'],
+        strategies: ['fixed0', 'fixed1', 'fixed4', 'minSum', 'entropy'],
       });
     }
   }
@@ -456,9 +456,7 @@ export function squeezePng(decoded: DecodedRgba): Uint8Array {
       const filtered = buildFilteredBuffer(cand.pixels, width, height, cand.bpp, strat);
       const zDef = deflateSync(filtered, { level: 9, windowBits: 15, memLevel: 9 });
       const zFilt = deflateSync(filtered, { level: 9, windowBits: 15, memLevel: 9, strategy: constants.Z_FILTERED });
-      const zRle = deflateSync(filtered, { level: 9, windowBits: 15, memLevel: 9, strategy: constants.Z_RLE });
-      let zlibOut = zFilt.length < zDef.length ? zFilt : zDef;
-      if (zRle.length < zlibOut.length) zlibOut = zRle;
+      const zlibOut = zFilt.length < zDef.length ? zFilt : zDef;
       filteredResults.push({ cand, filtered, zlibOut, overhead });
     }
   }
